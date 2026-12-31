@@ -111,6 +111,13 @@ class FirebaseMatchRepositoryTest {
             gameId = (awaitItem() as GameCreationResult.Success).gameId
             cancelAndIgnoreRemainingEvents()
         }
+        val roomCode = (fake.getGame(gameId)!!["roomCode"] as String)
+        fake.myUid = "uid-guest"
+        fake.joinGame(roomCode, "Bob").test {
+            assertTrue(awaitItem() is JoinResult.Success)
+            cancelAndIgnoreRemainingEvents()
+        }
+        fake.myUid = "uid-host"
         fake.observeOpponentShots(gameId).test {
             // Simulate opponent shot at row=5, col=5
             fake.simulateOpponentShot(gameId, Coord.fromRowCol(5, 5))

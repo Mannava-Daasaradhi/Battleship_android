@@ -3,6 +3,7 @@
 import com.android.build.api.dsl.CommonExtension
 import org.gradle.api.JavaVersion
 import org.gradle.api.Project
+import org.gradle.api.tasks.testing.Test
 import org.gradle.kotlin.dsl.withType
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
@@ -23,6 +24,10 @@ internal fun Project.configureKotlinAndroid(
     }
 
     configureKotlin()
+
+    // Android unit tests use JUnit 4 by default, which finds none of the JUnit 5 tests
+    // and still reports success.
+    tasks.withType<Test>().configureEach { useJUnitPlatform() }
 }
 
 internal fun Project.configureKotlin() {

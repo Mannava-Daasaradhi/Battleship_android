@@ -76,7 +76,7 @@ jobs:
 
       # ── Unit tests (gate) ─────────────────────────────────────────────────
       - name: Run unit tests
-        run: ./gradlew testReleaseUnitTest --stacktrace
+        run: ./gradlew test --stacktrace
 
       # ── Keystore ─────────────────────────────────────────────────────────
       - name: Decode keystore
