@@ -81,7 +81,7 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
         )
         node.players[myUid] = PlayerNode(name = playerName)
         games[gameId] = node
-        stateFlows[gameId] = MutableStateFlow(node)
+        stateFlows[gameId] = MutableStateFlow(node.snapshot())
         emit(GameCreationResult.Success(gameId = gameId, roomCode = roomCode))
     }
 
@@ -94,7 +94,7 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
 
             node.guestUid == myUid -> {
                 node.players[myUid] = PlayerNode(name = playerName)
-                stateFlows[node.gameId]?.value = node
+                publish(node)
                 emit(JoinResult.Success(gameId = node.gameId))
             }
 
@@ -105,14 +105,14 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
                 node.guestUid = myUid
                 node.players[myUid] = PlayerNode(name = playerName)
                 node.status = "setup"
-                stateFlows[node.gameId]?.value = node
+                publish(node)
                 emit(JoinResult.Success(gameId = node.gameId))
             }
         }
     }
 
     override fun observeGameState(gameId: String): Flow<OnlineGameState> {
-        val sf = stateFlows.getOrPut(gameId) { MutableStateFlow(games[gameId]) }
+        val sf = stateFlows.getOrPut(gameId) { MutableStateFlow(games[gameId]?.snapshot()) }
         return sf.mapNotNull { node -> node?.toOnlineGameState() }
     }
 
@@ -132,7 +132,7 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
             node.status = "battle"
         }
 
-        stateFlows[gameId]?.value = node
+        publish(node)
         return Result.success(Unit)
     }
 
@@ -141,17 +141,17 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
         val list  = node.shots.getOrPut(myUid) { mutableListOf() }
         val index = list.size
         list.add(ShotNode(index = index, row = coord.rowOf(), col = coord.colOf()))
-        stateFlows[gameId]?.value = node
+        publish(node)
         return Result.success(Unit)
     }
 
     override fun observeOpponentShots(gameId: String): Flow<List<ShotData>> {
-        val sf = stateFlows.getOrPut(gameId) { MutableStateFlow(games[gameId]) }
+        val sf = stateFlows.getOrPut(gameId) { MutableStateFlow(games[gameId]?.snapshot()) }
         return sf.mapNotNull { node ->
             node ?: return@mapNotNull null
             val opponentUid = if (node.hostUid == myUid) node.guestUid ?: return@mapNotNull null
                               else node.hostUid
-            node.shots[opponentUid]?.map { it.toShotData() } ?: emptyList()
+            node.shots[opponentUid]?.map { it.toShotData() }  // nothing until the first shot, as in Firebase
         }
     }
 
@@ -159,14 +159,14 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
         val node = games[gameId] ?: return
         node.players[myUid]?.connected = connected
         node.players[myUid]?.lastSeen  = System.currentTimeMillis()
-        stateFlows[gameId]?.value = node
+        publish(node)
     }
 
     override suspend fun claimVictory(gameId: String): Result<Unit> {
         val node = games[gameId] ?: return Result.failure(Exception("Game not found: $gameId"))
         node.winner = myUid
         node.status = "finished"
-        stateFlows[gameId]?.value = node
+        publish(node)
         return Result.success(Unit)
     }
 
@@ -175,7 +175,7 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
         val opponentUid = if (node.hostUid == myUid) node.guestUid else node.hostUid
         node.winner = opponentUid
         node.status = "finished"
-        stateFlows[gameId]?.value = node
+        publish(node)
         return Result.success(Unit)
     }
 
@@ -219,7 +219,7 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
         shot.result = fireResult
         shot.shipId = shipIdStr
         node.currentTurn = myUid // defender's turn next
-        stateFlows[gameId]?.value = node
+        publish(node)
 
         return Result.success(ShotResolutionResult(fireResult, shipIdStr))
     }
@@ -228,7 +228,7 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
         val node = games[gameId]
             ?: return Result.failure(Exception("flipTurn: game not found: $gameId"))
         node.currentTurn = nextPlayerUid
-        stateFlows[gameId]?.value = node
+        publish(node)
         return Result.success(Unit)
     }
 
@@ -250,7 +250,7 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
         shot.result = result
         shot.shipId = shipId
         node.currentTurn = nextTurnUid
-        stateFlows[gameId]?.value = node
+        publish(node)
         return Result.success(Unit)
     }
 
@@ -268,7 +268,7 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
         val shot = node.shots[shooterUid]?.getOrNull(shotIndex) ?: return
         shot.result = result
         shot.shipId = shipId
-        stateFlows[gameId]?.value = node
+        publish(node)
     }
 
     /** Injects a shot from the opponent into the game; triggers [observeOpponentShots]. */
@@ -277,7 +277,7 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
         val opponentUid = if (node.hostUid == myUid) node.guestUid ?: return else node.hostUid
         val list        = node.shots.getOrPut(opponentUid) { mutableListOf() }
         list.add(ShotNode(index = list.size, row = coord.rowOf(), col = coord.colOf()))
-        stateFlows[gameId]?.value = node
+        publish(node)
     }
 
     /** Sets the opponent's connected flag to false, triggers state observers. */
@@ -285,14 +285,14 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
         val node        = games[gameId] ?: return
         val opponentUid = if (node.hostUid == myUid) node.guestUid ?: return else node.hostUid
         node.players[opponentUid]?.connected = false
-        stateFlows[gameId]?.value = node
+        publish(node)
     }
 
     /** Moves game to the given status string ("waiting"/"setup"/"battle"/"finished"). */
     fun advanceToStatus(gameId: String, status: String) {
         val node = games[gameId] ?: return
         node.status = status
-        stateFlows[gameId]?.value = node
+        publish(node)
     }
 
     fun getGame(gameId: String): Map<String, Any?>? {
@@ -311,6 +311,18 @@ class FakeFirebaseDatabase : FirebaseMatchRepository {
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────
+
+    /** Emits a copy, as Firebase does: StateFlow drops a value equal to its last one, so an edited node would be lost. */
+    private fun publish(node: GameNode) {
+        stateFlows[node.gameId]?.value = node.snapshot()
+    }
+
+    private fun GameNode.snapshot(): GameNode = copy(
+        players    = players.mapValuesTo(mutableMapOf()) { (_, player) -> player.copy() },
+        shots      = shots.mapValuesTo(mutableMapOf()) { (_, fired) -> fired.mapTo(mutableListOf()) { it.copy() } },
+        ships      = ships.toMutableMap(),
+        placements = placements.toMutableMap(),
+    )
 
     private fun GameNode.toOnlineGameState(): OnlineGameState {
         val opponentUid = if (hostUid == myUid) guestUid ?: "" else hostUid

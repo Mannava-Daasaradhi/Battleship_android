@@ -2,12 +2,14 @@
 package com.battleship.fleetcommand.feature.game
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.navigation.toRoute
 import app.cash.turbine.test
 import com.battleship.fleetcommand.core.domain.Coord
 import com.battleship.fleetcommand.core.domain.Orientation
 import com.battleship.fleetcommand.core.domain.engine.GameEngine
 import com.battleship.fleetcommand.core.domain.engine.ShotOutcome
 import com.battleship.fleetcommand.core.domain.multiplayer.GameCreationResult
+import com.battleship.fleetcommand.core.domain.multiplayer.JoinResult
 import com.battleship.fleetcommand.core.domain.player.PlayerSlot
 import com.battleship.fleetcommand.core.domain.ship.ShipId
 import com.battleship.fleetcommand.core.domain.ship.ShipPlacement
@@ -18,10 +20,15 @@ import com.battleship.fleetcommand.core.testing.MainDispatcherRule
 import com.battleship.fleetcommand.core.ui.haptic.HapticManager
 import com.battleship.fleetcommand.core.ui.model.CellDisplayState
 import com.battleship.fleetcommand.feature.game.online.OnlineGameViewModel
+import com.battleship.fleetcommand.navigation.OnlineBattleRoute
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -49,6 +56,10 @@ import org.junit.jupiter.api.extension.ExtendWith
  */
 @ExtendWith(MainDispatcherRule::class)
 class OnlineGameViewModelTest {
+
+    private companion object {
+        const val SAVED_STATE_ROUTES = "androidx.navigation.SavedStateHandleKt"
+    }
 
     // ── UIDs ──────────────────────────────────────────────────────────────────
     private val myUid = "uid-me"
@@ -82,12 +93,20 @@ class OnlineGameViewModelTest {
         fakeRoom     = FakeGameRepository()
         fakeStats    = FakeStatsRepository()
         haptic       = mockk(relaxed = true)
+        mockkStatic(SAVED_STATE_ROUTES)
     }
+
+    @AfterEach
+    fun tearDown() = unmockkStatic(SAVED_STATE_ROUTES)
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private fun savedState(gameId: String, uid: String = myUid): SavedStateHandle =
-        SavedStateHandle(mapOf("gameId" to gameId, "myUid" to uid))
+    /** toRoute() needs a real android.os.Bundle, which JVM tests lack, so its result is supplied here. */
+    private fun savedState(gameId: String, uid: String = myUid): SavedStateHandle {
+        val handle = SavedStateHandle(mapOf("gameId" to gameId, "myUid" to uid))
+        every { handle.toRoute<OnlineBattleRoute>() } returns OnlineBattleRoute(gameId = gameId, myUid = uid)
+        return handle
+    }
 
     private fun buildVm(gameId: String, uid: String = myUid): OnlineGameViewModel =
         OnlineGameViewModel(
@@ -101,13 +120,19 @@ class OnlineGameViewModelTest {
     private suspend fun setupBattleGame(): Pair<String, OnlineGameViewModel> {
         fakeFirebase.myUid = myUid
         var createdGameId = ""
+        var roomCode = ""
         fakeFirebase.createGame("Me").collect { result ->
-            if (result is GameCreationResult.Success) createdGameId = result.gameId
+            if (result is GameCreationResult.Success) {
+                createdGameId = result.gameId
+                roomCode = result.roomCode
+            }
         }
         check(createdGameId.isNotBlank()) { "createGame returned blank id" }
 
         fakeFirebase.myUid = opUid
-        fakeFirebase.joinGame("DUMMY", "Opponent").collect { /* consume */ }
+        fakeFirebase.joinGame(roomCode, "Opponent").collect { result ->
+            check(result is JoinResult.Success) { "opponent could not join: $result" }
+        }
 
         fakeFirebase.myUid = myUid
         fakeFirebase.submitShipPlacement(createdGameId, fullFleet)
@@ -319,8 +344,7 @@ class OnlineGameViewModelTest {
 
         @Test
         fun `opponentBoard emits exactly 100 cells`() = runTest {
-            fakeRoom.saveBoardState("game-1", PlayerSlot.ONE, fullFleet)
-            val vm = buildVm("game-1")
+            val (_, vm) = setupBattleGame()
             advanceUntilIdle()
 
             assertEquals(100, vm.uiState.value.opponentBoard.cells.size,
@@ -356,8 +380,7 @@ class OnlineGameViewModelTest {
 
         @Test
         fun `row 10 cells (indices 90–99) all present in opponentBoard`() = runTest {
-            fakeRoom.saveBoardState("game-1", PlayerSlot.ONE, fullFleet)
-            val vm = buildVm("game-1")
+            val (_, vm) = setupBattleGame()
             advanceUntilIdle()
 
             val row10 = vm.uiState.value.opponentBoard.cells
