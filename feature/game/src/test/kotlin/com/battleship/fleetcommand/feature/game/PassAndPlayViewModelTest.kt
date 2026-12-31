@@ -104,6 +104,7 @@ class PassAndPlayViewModelTest {
 
         vm.onEvent(UiEvent.CellTapped(Coord(51))) // still Ada's finger, before Bob has the phone
         advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.shotCount)
         assertEquals(listOf("0 ONE 50"), savedShots())
     }
 

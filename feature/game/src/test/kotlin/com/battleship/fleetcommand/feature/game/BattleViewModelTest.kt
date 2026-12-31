@@ -274,8 +274,9 @@ class BattleViewModelTest {
 
         vm.onEvent(CellTapped(Coord(50)))
         vm.onEvent(CellTapped(Coord(51)))
-        vm.uiState.first { it.shotCount > 0 && it.isMyTurn }
+        val state = vm.uiState.first { it.shotCount > 0 && it.isMyTurn }
 
+        assertEquals(1, state.shotCount)
         assertEquals(listOf(50), shotsBy(PlayerSlot.ONE))
     }
 
@@ -288,6 +289,7 @@ class BattleViewModelTest {
         vm.onEvent(CellTapped(Coord(51)))
         val state = vm.uiState.first { it.isMyTurn }
 
+        assertEquals(1, state.shotCount)
         assertEquals(listOf(50), shotsBy(PlayerSlot.ONE))
         assertFalse(state.isAiThinking, "it is my turn again")
     }
