@@ -26,6 +26,9 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "battleship_preferences"
 )
 
+/** Every unencrypted SQLite file starts with this; an encrypted one starts with random bytes. */
+private val UNENCRYPTED_HEADER = "SQLite format 3\u0000".toByteArray()
+
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
@@ -80,20 +83,16 @@ object DatabaseModule {
     /**
      * Detects and removes a pre-existing unencrypted database so SQLCipher
      * can create a fresh encrypted one with the same name.
+     *
+     * Looks at the first bytes of the file. Opening it proves nothing: Android opens an
+     * encrypted file read-only without an error, because it has not read it yet.
      */
     private fun migrateFromUnencrypted(context: Context) {
         val dbFile = context.getDatabasePath("battleship_db")
         if (!dbFile.exists()) return
-        try {
-            val db = android.database.sqlite.SQLiteDatabase.openDatabase(
-                dbFile.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READONLY
-            )
-            db.close()
-            // Opened successfully without encryption → unencrypted DB exists. Delete it.
-            context.deleteDatabase("battleship_db")
-        } catch (_: Exception) {
-            // Already encrypted or corrupted — leave it for SQLCipher to handle
-        }
+        val start = ByteArray(UNENCRYPTED_HEADER.size)
+        dbFile.inputStream().use { it.read(start) }
+        if (start.contentEquals(UNENCRYPTED_HEADER)) context.deleteDatabase("battleship_db")
     }
 
     @Provides
